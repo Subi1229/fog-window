@@ -28,7 +28,7 @@ export function createHudTitleBlock() {
   title.textContent = 'This window is bewitched'
   title.style.fontFamily = TITLE_FONT
   title.className =
-    'text-5xl italic leading-[0.85] font-bold text-white/90 drop-shadow-[0_2px_18px_rgba(0,0,0,0.55)] sm:text-6xl md:text-7xl'
+    'text-5xl italic leading-[1.15] font-bold text-white/90 drop-shadow-[0_2px_18px_rgba(0,0,0,0.55)] sm:text-6xl md:text-7xl'
   // A tight leading like this can clip the script font's tall ascenders on
   // its first line — a little breathing room above compensates.
   title.style.paddingTop = '10px'
