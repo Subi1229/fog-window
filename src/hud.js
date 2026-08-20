@@ -64,3 +64,29 @@ export function createHudTitleBlock() {
     },
   }
 }
+
+/**
+ * Small creator-credit signature, bottom-left. Appended once to #app (never
+ * touched by any scene's own start()/stop()), so it stays fixed in place
+ * across every scene switch without needing any per-scene wiring.
+ */
+export function createCreditLine() {
+  const root = document.getElementById('app')
+  if (!root) return
+
+  const credit = document.createElement('div')
+  credit.textContent = 'created by ~ Shivani Sharma'
+  // BODY_FONT (Marginal) — the same font/fallback stack already used for
+  // the subtitle, HUD buttons, scene switcher, and instructions panel.
+  credit.style.fontFamily = BODY_FONT
+  // left-6 sm:left-10 md:left-14 — the exact same left offsets as the title
+  // block above (see `block.className`), so this lines up with the title's
+  // left edge rather than a separately eyeballed value.
+  credit.className = 'fixed bottom-6 left-6 z-10 select-none text-xs tracking-wide text-white/85 sm:left-10 md:left-14'
+  // Brighter + higher-opacity text alone isn't reliable against the busy
+  // painted scene art (mermaid/rain/snow backgrounds) — a soft dark shadow,
+  // same technique as the title's drop-shadow just tighter/lighter for this
+  // much smaller text, keeps it legible against light AND dark backgrounds.
+  credit.style.textShadow = '0 1px 4px rgba(0, 0, 0, 0.6)'
+  root.appendChild(credit)
+}

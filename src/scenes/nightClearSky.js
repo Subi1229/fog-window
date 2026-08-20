@@ -189,10 +189,9 @@ function handleBubblePointerDown(event) {
 // once for the app's lifetime) — gated by bubbleSceneActive so it's a no-op
 // whenever the Night scene isn't the one currently showing. This listens on
 // `window` rather than the scene's own canvas because the fog canvas (a
-// separate DOM layer, z-[5], sitting above this scene's z-0 canvas)
-// independently owns its own pointerdown handling for the wipe-drag
-// gesture — this listener still fires too, via normal event bubbling up to
-// window, without interfering with that.
+// separate DOM layer, z-[5]) sits above this scene's z-0 canvas — listening
+// on window means this still fires via normal event bubbling regardless of
+// which layer the pointerdown actually landed on.
 window.addEventListener('pointerdown', handleBubblePointerDown)
 
 // Real art replacing any remaining procedural background, same pattern as
@@ -488,6 +487,13 @@ export function createNightClearSkyScene(canvas) {
 
   return {
     start() {
+      // Defensive: scenes.js always calls stop() before start(), so this
+      // shouldn't currently be reachable — but without this guard, a second
+      // call here would leak the first draw() loop (still self-rescheduling
+      // via its own animationId assignment) since this would just overwrite
+      // the variable stop() later cancels, not the original loop.
+      if (animationId !== null) return
+
       initStars()
       bubbles = []
       lastTime = 0

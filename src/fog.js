@@ -143,12 +143,10 @@ const RADIUS_NOISE_MAX = 1.25
 // than the decay just barely nudges it down before growth resumes.
 const BREATH_RADIUS_DECAY_FACTOR = 0.95 // per-frame multiplier on the (radius - min) delta
 
-// Wipe brush (mouse/touch drag AND MediaPipe index-finger draw mode share
-// this). Sized to read as a fingertip tracing glass, not a marker stroke.
+// Wipe brush — MediaPipe index-finger draw mode and Ctrl+palm-erase both go
+// through wipeFog with this as the default radius. Sized to read as a
+// fingertip tracing glass, not a marker stroke.
 const BASE_BRUSH_RADIUS = 9
-const MIN_BRUSH_RADIUS = 6
-const MAX_BRUSH_RADIUS = 18
-const SPEED_TO_RADIUS = 4 // px/ms of drag speed -> extra brush radius
 
 let visibleCanvas = null
 let visibleCtx = null
@@ -160,15 +158,11 @@ let activeLayerIndex = -1
 
 let isCurrentlyBreathing = false
 let breathRAF = null
-let bKeyHeld = false
 let driftX = 0
 let driftY = 0
 let breathRadius = MIN_BREATH_RADIUS
 let breathDecayRAF = null
 let radiusNoise = [] // per-segment radius multipliers for the current breath session
-
-let dragging = false
-let lastPointer = null
 
 function createLayer() {
   const canvas = document.createElement('canvas')
@@ -389,39 +383,6 @@ export function getActiveLayer() {
   return layers[activeLayerIndex]
 }
 
-function handlePointerDown(event) {
-  dragging = true
-  lastPointer = { x: event.clientX, y: event.clientY, t: performance.now() }
-  wipeFog(getActiveLayer(), event.clientX, event.clientY, BASE_BRUSH_RADIUS)
-}
-
-function handlePointerMove(event) {
-  if (!dragging || !lastPointer) return
-
-  const layer = getActiveLayer()
-  const now = performance.now()
-  const dx = event.clientX - lastPointer.x
-  const dy = event.clientY - lastPointer.y
-  const dt = Math.max(1, now - lastPointer.t)
-  const speed = Math.hypot(dx, dy) / dt // px/ms
-  const brushRadius = Math.min(MAX_BRUSH_RADIUS, Math.max(MIN_BRUSH_RADIUS, BASE_BRUSH_RADIUS + speed * SPEED_TO_RADIUS))
-
-  // Stamp along the segment so fast drags don't leave gaps between points.
-  const distance = Math.hypot(dx, dy)
-  const steps = Math.max(1, Math.ceil(distance / (brushRadius * 0.5)))
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps
-    wipeFog(layer, lastPointer.x + dx * t, lastPointer.y + dy * t, brushRadius)
-  }
-
-  lastPointer = { x: event.clientX, y: event.clientY, t: now }
-}
-
-function handlePointerUp() {
-  dragging = false
-  lastPointer = null
-}
-
 function generateRadiusNoise() {
   radiusNoise = Array.from({ length: RADIUS_NOISE_SEGMENTS }, () => RADIUS_NOISE_MIN + Math.random() * (RADIUS_NOISE_MAX - RADIUS_NOISE_MIN))
 }
@@ -471,7 +432,6 @@ function startBreathRadiusDecay() {
  * `getOrigin`, if provided, is called every tick and should return
  * `{x, y}` in canvas CSS-pixel coordinates (e.g. the tracked mouth
  * position) or null/undefined to fall back to screen center for that tick.
- * Omit it entirely for the B-key fallback, which always targets center.
  */
 export function startBreathing(getOrigin) {
   isCurrentlyBreathing = true
@@ -497,9 +457,9 @@ export function startBreathing(getOrigin) {
 
     let origin = liveOrigin
     if (!origin) {
-      // No live origin this tick (B-key fallback, or a momentary tracking
-      // drop) — wander gently around center instead of stamping the exact
-      // same point every time.
+      // No live origin this tick (a momentary tracking drop) — wander
+      // gently around center instead of stamping the exact same point
+      // every time.
       driftX = Math.max(-DRIFT_MAX_PX, Math.min(DRIFT_MAX_PX, driftX + (Math.random() - 0.5) * DRIFT_STEP_PX * 2))
       driftY = Math.max(-DRIFT_MAX_PX, Math.min(DRIFT_MAX_PX, driftY + (Math.random() - 0.5) * DRIFT_STEP_PX * 2))
       origin = { x: width / 2 + driftX, y: height / 2 + driftY }
@@ -534,23 +494,10 @@ export function stopBreathing() {
 }
 
 function handleKeyDown(event) {
-  if (event.key.toLowerCase() === 'b') {
-    if (bKeyHeld) return
-    bKeyHeld = true
-    startBreathing()
-    return
-  }
-
   if (event.code === 'Space') {
     event.preventDefault()
     clearFog(getActiveLayer())
   }
-}
-
-function handleKeyUp(event) {
-  if (event.key.toLowerCase() !== 'b') return
-  bKeyHeld = false
-  stopBreathing()
 }
 
 function activateLayer(index) {
@@ -606,11 +553,5 @@ export function initFog() {
   resizeCanvas()
   window.addEventListener('resize', resizeCanvas)
 
-  visibleCanvas.addEventListener('pointerdown', handlePointerDown)
-  visibleCanvas.addEventListener('pointermove', handlePointerMove)
-  window.addEventListener('pointerup', handlePointerUp)
-  window.addEventListener('pointercancel', handlePointerUp)
-
   window.addEventListener('keydown', handleKeyDown)
-  window.addEventListener('keyup', handleKeyUp)
 }

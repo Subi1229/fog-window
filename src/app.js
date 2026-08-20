@@ -5,7 +5,7 @@ import { initScenes } from './scenes.js'
 import { initFog, setActiveScene, startBreathing, stopBreathing } from './fog.js'
 import { initAudio, switchSceneSound, switchSceneMusic } from './audio.js'
 import { startNightBubbles, stopNightBubbles } from './scenes/nightClearSky.js'
-import { createHudTitleBlock } from './hud.js'
+import { createHudTitleBlock, createCreditLine } from './hud.js'
 import { initInstructions } from './instructions.js'
 
 // Matches scenes.js's SCENES array order (Night, Rainy, Snowy) and
@@ -32,6 +32,7 @@ function main() {
 
   const { musicMount, switcherMount, setSubtitle } = createHudTitleBlock()
   initAudio(musicMount)
+  createCreditLine()
 
   initScenes((sceneIndex) => {
     activeSceneIndex = sceneIndex

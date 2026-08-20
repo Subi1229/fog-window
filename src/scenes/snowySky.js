@@ -555,6 +555,13 @@ export function createSnowySkyScene(canvas) {
 
   return {
     start() {
+      // Defensive: scenes.js always calls stop() before start(), so this
+      // shouldn't currently be reachable — but without this guard, a second
+      // call here would leak the first draw() loop (still self-rescheduling
+      // via its own animationId assignment) since this would just overwrite
+      // the variable stop() later cancels, not the original loop.
+      if (animationId !== null) return
+
       width = canvas.clientWidth
       height = canvas.clientHeight
       initFlakes()
