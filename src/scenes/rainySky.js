@@ -109,7 +109,7 @@ function pickDropletOpacity(radius) {
 // pixel-for-pixel identical every time the scene starts — same reload, same
 // droplets, no per-refresh variation.
 const STATIC_DROPLET_SEED = 42
-const STATIC_DROPLET_COUNT = 260 // base scatter across the whole glass — skewed tiny/small, see pickStaticRadius
+const STATIC_DROPLET_COUNT = 360 // base scatter across the whole glass — skewed tiny/small, see pickStaticRadius
 
 // Two distinct clutter-cluster patterns on top of the even scatter — real
 // condensation doesn't spread perfectly evenly, and colonies of droplets
@@ -130,7 +130,7 @@ const STATIC_MIXED_CLUSTER_RADIUS_PX = 26
 // not lightly spotted. Deliberately never rolls medium here — that
 // population stays governed entirely by pickStaticRadius's own (now much
 // rarer) medium chance.
-const STATIC_EXTRA_TINY_SMALL_COUNT = 520
+const STATIC_EXTRA_TINY_SMALL_COUNT = 760
 const STATIC_EXTRA_TINY_RANGE = [0.7, 2] // matches pickStaticRadius's own tiny range
 const STATIC_EXTRA_SMALL_RANGE = [2, 4] // matches pickStaticRadius's own small range
 
@@ -162,6 +162,12 @@ const STATIC_EXTRA_SMALL_RANGE = [2, 4] // matches pickStaticRadius's own small 
 // rather than pushing this refresh interval much further (too infrequent a
 // resample starts to visibly lag behind fast-moving rain passing behind
 // a droplet).
+//
+// A later density pass raised STATIC_DROPLET_COUNT/STATIC_EXTRA_TINY_SMALL_COUNT
+// again, into the ~1100s total — this interval was left as-is (not re-tuned)
+// since that wasn't part of that pass's scope; if rain motion reads as
+// stepped/stop-motion again, this is the first thing to revisit per the
+// history above.
 const STATIC_DROPLET_REFRESH_INTERVAL = 8
 
 // Real art replacing the old procedural gradient+cloud background. The
