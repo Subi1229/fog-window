@@ -24,6 +24,14 @@ const PALM_DAUB_INTERVAL_MS = 120
 
 const STAMP_STEP_PX = 4 // spacing between wipeFog stamps along a drawn path
 
+// Fingertip cursor dot — a small always-visible indicator of where drawing
+// WOULD happen, shown whenever a hand is detected (not gated on Shift being
+// held) so the user can find their fingertip before committing to draw.
+const CURSOR_DOT_SIZE_PX = 10
+const CURSOR_DOT_ACTIVE_SIZE_PX = 14 // slightly larger while Shift is held (actively drawing)
+const CURSOR_DOT_COLOR = 'rgba(255, 45, 45, 0.9)'
+const CURSOR_DOT_ACTIVE_GLOW = '0 0 8px 2px rgba(255, 45, 45, 0.7)'
+
 // Short simple moving average over the last few RAW fingertip positions,
 // applied BEFORE the curve logic below. This is a separate concern from the
 // curve technique: MediaPipe's per-frame landmark estimate has small noise
@@ -40,7 +48,10 @@ let shiftHeld = false
 let ctrlHeld = false
 let lastPalmDaubTime = 0
 
-let rawPositionHistory = [] // last few RAW (pre-average) fingertip positions
+let rawPositionHistory = [] // last few RAW (pre-average) fingertip positions — draw path only
+let cursorPositionHistory = [] // separate history for the cursor dot — see updateCursorDot
+
+let cursorDotEl = null
 
 // Standard "smooth freehand line" technique: only ever draws through
 // already-recorded (averaged) points, never a projected/future one. For
@@ -92,13 +103,17 @@ function stampQuadCurve(layer, p0, control, p1) {
   }
 }
 
-/** Simple moving average over the last few raw positions — filters per-frame landmark jitter before curve fitting. */
-function averagePosition(rawPoint) {
-  rawPositionHistory.push(rawPoint)
-  if (rawPositionHistory.length > POSITION_AVERAGE_WINDOW) rawPositionHistory.shift()
+/** Simple moving average over the last few raw positions in `history` — filters per-frame landmark jitter. Shared by the draw path and the cursor dot below, each with their own history array so resetting one (e.g. on Shift release) never affects the other. */
+function computeMovingAverage(history, rawPoint) {
+  history.push(rawPoint)
+  if (history.length > POSITION_AVERAGE_WINDOW) history.shift()
 
-  const sum = rawPositionHistory.reduce((acc, p) => ({ x: acc.x + p.x, y: acc.y + p.y }), { x: 0, y: 0 })
-  return { x: sum.x / rawPositionHistory.length, y: sum.y / rawPositionHistory.length }
+  const sum = history.reduce((acc, p) => ({ x: acc.x + p.x, y: acc.y + p.y }), { x: 0, y: 0 })
+  return { x: sum.x / history.length, y: sum.y / history.length }
+}
+
+function averagePosition(rawPoint) {
+  return computeMovingAverage(rawPositionHistory, rawPoint)
 }
 
 function handleDraw(rawPoint) {
@@ -136,8 +151,73 @@ function resetDrawTracking() {
   rawPositionHistory = []
 }
 
+function ensureCursorDot() {
+  if (cursorDotEl) return cursorDotEl
+  const root = document.getElementById('app')
+  if (!root) return null
+
+  const dot = document.createElement('div')
+  // z-[9] — above the fog canvas (z-[5]) and every scene's foreground art
+  // (z-[8]), below the HUD (z-10) since it's not a control. pointer-events
+  // disabled: purely an indicator, must never intercept clicks/drags meant
+  // for whatever's underneath (e.g. Night's bubble-pop hit-testing).
+  dot.className = 'fixed z-[9] hidden rounded-full pointer-events-none'
+  dot.style.transform = 'translate(-50%, -50%)' // (left, top) below is the dot's CENTER, not its corner
+  root.appendChild(dot)
+  cursorDotEl = dot
+  return dot
+}
+
+function hideCursorDot() {
+  if (cursorDotEl) cursorDotEl.classList.add('hidden')
+  cursorPositionHistory = [] // don't let a stale average bias where the dot jumps to when the hand reappears
+}
+
+function showCursorDot(point, active) {
+  const dot = ensureCursorDot()
+  if (!dot) return
+  dot.classList.remove('hidden')
+  dot.style.left = `${point.x}px`
+  dot.style.top = `${point.y}px`
+  const size = active ? CURSOR_DOT_ACTIVE_SIZE_PX : CURSOR_DOT_SIZE_PX
+  dot.style.width = `${size}px`
+  dot.style.height = `${size}px`
+  dot.style.background = CURSOR_DOT_COLOR
+  dot.style.boxShadow = active ? CURSOR_DOT_ACTIVE_GLOW : 'none'
+}
+
+// Shows/moves the fingertip cursor dot whenever a hand is detected AND the
+// active scene actually has a fog layer to draw on (reusing getActiveLayer
+// — the exact same check handleDraw/handlePalmErase already gate on — so
+// the dot only appears where Shift+draw is a real, working interaction;
+// Night has no fog layer, so it stays hidden there). Independent of
+// shiftHeld/ctrlHeld entirely — this runs before that gating below, so the
+// dot tracks the fingertip even with no modifier held.
+function updateCursorDot(landmarks) {
+  const layer = getActiveLayer()
+  if (!layer || !landmarks) {
+    hideCursorDot()
+    return
+  }
+
+  const indexTip = landmarks[INDEX_TIP]
+  if (!indexTip) {
+    hideCursorDot()
+    return
+  }
+
+  // Same landmark-8-to-canvas conversion and the same light moving-average
+  // smoothing technique as the draw path (computeMovingAverage/
+  // POSITION_AVERAGE_WINDOW above) — a separate history array so this never
+  // shares/resets state with the actual draw-curve tracking.
+  const point = computeMovingAverage(cursorPositionHistory, toCanvasPoint(indexTip))
+  showCursorDot(point, shiftHeld)
+}
+
 function onResults(results) {
   const landmarks = results.multiHandLandmarks && results.multiHandLandmarks[0]
+
+  updateCursorDot(landmarks)
 
   // No hand, or neither modifier held: do nothing — no stray marks, no error.
   if (!landmarks || (!shiftHeld && !ctrlHeld)) {
