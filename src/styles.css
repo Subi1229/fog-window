@@ -1,0 +1,34 @@
+/* Title/subtitle — see src/fonts.js's TITLE_FONT for the stack + fallbacks. */
+@font-face {
+  font-family: 'New Icon Script';
+  src: url('/fonts/the-seasons/New-Icon-Script.otf') format('opentype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Everything else in the HUD — see src/fonts.js's BODY_FONT. */
+@font-face {
+  font-family: 'Marginal';
+  src: url('/fonts/marginal/Marginal%20Personal%20Use%20Only.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  width: 100%;
+}
+
+body {
+  overflow: hidden;
+}
