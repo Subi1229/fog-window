@@ -1,4 +1,5 @@
 import { drawImageCover, loadImage } from '../imageCover.js'
+import { drawRefractedFill } from '../droplet.js'
 
 const STAR_COUNT = 150
 
@@ -39,23 +40,43 @@ const POP_UPWARD_FLICK = 5 // px, fixed upward drift by pop end
 
 // Real-soap-bubble look: near-transparent dark center (background dimmed,
 // not tinted/flattened), a thin SOFT bright rim (blurred, not a crisp drawn
-// border), and 2-3 asymmetric curved iridescent color patches concentrated
-// near the rim rather than a uniform rainbow ring — see
-// drawBubble/drawIridescentPatches below.
-const BUBBLE_CENTER_DARKEN_ALPHA = 0.16 // how much the background is dimmed showing through the center
+// border), and one continuous, heavily-blurred iridescent sheen (asymmetric
+// bands, not a uniform rainbow ring) — see drawBubble/drawIridescentSheen
+// below.
+const BUBBLE_CENTER_DARKEN_ALPHA = 0.05 // was 0.17 — that dark tint was a leftover from before refraction existed (when the center needed its own darkness to read as glassy); now the refracted content itself does that job, so this is cut way down to just a whisper of depth, not a muddying overlay
 // Rim softened considerably from the first pass, which read as a hard
 // graphic circle: lower alpha, thinner base stroke, plus a blur filter
 // applied specifically to the rim stroke (see drawBubble) so it falls off
 // gently rather than being a crisp line.
-const BUBBLE_RIM_ALPHA = 0.4
-const BUBBLE_RIM_WIDTH_FACTOR = 0.014 // relative to radius — thin base line; the blur is what gives it visible width/softness
-const BUBBLE_RIM_BLUR_FACTOR = 0.05 // blur radius relative to bubble radius
+const BUBBLE_RIM_ALPHA = 0.58 // was 0.42 (0.4 -> 0.48 -> 0.36 -> 0.42 -> here) — the 0.09 blur factor made overlapping bubbles' edges indistinguishable; this + the reduced blur below is the middle point between the original hard/thick rim and that overly-soft version
+
+// Refracted background sample behind each bubble — same technique as the
+// Rainy scene's water droplets (drawRefractedFill in droplet.js): a
+// slightly magnified, offset read of the canvas's own already-drawn content
+// (background/stars, painted earlier this same frame — see draw() below),
+// giving the center a subtle lens/bulge distortion instead of a flat dimmed
+// copy of the background. Kept subtle (small scale-up, small offset) so it
+// reads as glass, not a fisheye warp.
+const BUBBLE_REFRACTION_SAMPLE_SCALE = 1.15
+const BUBBLE_REFRACTION_OFFSET_X = 3
+const BUBBLE_REFRACTION_OFFSET_Y = 4
+const BUBBLE_RIM_WIDTH_FACTOR = 0.02 // relative to radius — was 0.018 (and 0.014 originally); a touch thicker so the stroke has more to work with at the reduced blur below
+const BUBBLE_RIM_BLUR_FACTOR = 0.065 // was 0.09 (and 0.05 originally) — 0.09 blurred overlapping bubbles' rims into each other; this sits between the two, softer than the original crisp line but defined enough to tell bubbles apart at a glance
 const BUBBLE_SPARKLE_COUNT_RANGE = [2, 4]
 // Sparkles are soft blurred glints now, not solid dots — see
 // drawBubbleSparkles. Lower alpha and a blur filter replace the old flat
 // fully-opaque fillStyle circles.
-const BUBBLE_SPARKLE_ALPHA = 0.45
-const BUBBLE_SPARKLE_BLUR_FACTOR = 0.6 // blur radius relative to each sparkle's own size — soft glint, not a sharp point
+const BUBBLE_SPARKLE_ALPHA = 0.92 // was 0.85 (0.34 -> 0.45 -> 0.75 -> 0.85 -> here) — small further bump for a touch more presence; blur/falloff quality (BUBBLE_SPARKLE_BLUR_FACTOR below) intentionally left untouched
+const BUBBLE_SPARKLE_BLUR_FACTOR = 0.55 // was 0.9 — still a soft blurred edge (well above the rim's 0.09), just not so heavy it dilutes the core into invisibility
+// Elongation: 1 = perfectly round, <1 = squashed into a soft streak along
+// the bubble's local curve (tangent to its radius at that point) — real
+// specular highlights on curved glass often read as small streaks/teardrops
+// rather than uniform dots. Not every sparkle stretches (see generateSparkles'
+// `Math.random() < 0.5` roll), so a bubble shows a mix of both, "in places."
+const BUBBLE_SPARKLE_STRETCH_RANGE = [0.35, 0.7]
+// Per-sparkle brightness variance so not every highlight on the same bubble
+// reads equally intense — multiplies BUBBLE_SPARKLE_ALPHA per sparkle.
+const BUBBLE_SPARKLE_INTENSITY_RANGE = [0.75, 1] // was [0.55, 1] — raised the floor so even the dimmest sparkle on a bubble still reads clearly, not just the brightest one
 
 // Loose cap on concurrent bubbles — secondary to the rendering softness
 // fixes above, but heavy overlap/stacking was part of what read as
@@ -63,16 +84,28 @@ const BUBBLE_SPARKLE_BLUR_FACTOR = 0.6 // blur radius relative to each sparkle's
 // are alive, new spawns are simply skipped until some pop/expire.
 const BUBBLE_MAX_CONCURRENT = 18
 
-// A handful of iridescent tones to draw from — each patch picks 2 adjacent
-// colors from this list (by a random starting index) so patches read as a
-// soft blend rather than one flat hue, while staying within a believable
-// soap-film palette.
+// A handful of iridescent tones to draw from, swept together into one
+// continuous conic-gradient band (see drawIridescentSheen) rather than
+// stamped as separate patches — a bubble's paletteStart just rotates which
+// color lands at which point in the sweep. Alphas trimmed down from the
+// original patch version (was 0.28-0.34) so the sheen reads as a delicate
+// overlay, with refraction/glass transparency staying the dominant read.
 const BUBBLE_IRIDESCENT_COLORS = [
-  'rgba(110, 170, 255, 0.34)', // blue
-  'rgba(170, 130, 255, 0.32)', // purple
-  'rgba(255, 140, 200, 0.3)', // pink
-  'rgba(130, 255, 210, 0.28)', // teal/green
+  'rgba(110, 170, 255, 0.24)', // blue
+  'rgba(170, 130, 255, 0.22)', // purple
+  'rgba(255, 140, 200, 0.2)', // pink
+  'rgba(130, 255, 210, 0.18)', // teal/green
 ]
+
+// Conic-gradient sweep replacing the old separate-blob patches — see
+// drawIridescentSheen. Blur is what turns discrete color stops into a
+// genuinely continuous, seamless blend (a conic gradient alone still has a
+// crisp edge at each stop; the blur is what "melts" those edges together).
+const BUBBLE_IRIDESCENCE_BLUR_FACTOR = 0.16 // relative to bubble radius — a heavier blur than the rim/sparkles use, deliberately, since blending IS the effect here
+// The sheen fades in from this fraction of the radius outward (nothing at
+// dead-center) so it reads as being on the glass surface/rim, not smeared
+// across the whole interior.
+const BUBBLE_IRIDESCENCE_MASK_INNER_FRAC = 0.35
 
 let bubbles = []
 let nextBubbleId = 0
@@ -98,12 +131,18 @@ function pickBubbleRadius() {
 // Sparkle positions/sizes are generated once at spawn and stored on the
 // bubble (not re-randomized per frame, which would just read as static
 // noise/flicker) — small bright specks scattered near the rim, sparse.
+// `stretch`/`streaky` and `intensity` give each one its own soft-streak
+// shape and brightness rather than every sparkle being an identical round
+// dot (see drawBubbleSparkles).
 function generateSparkles() {
   const count = Math.round(BUBBLE_SPARKLE_COUNT_RANGE[0] + Math.random() * (BUBBLE_SPARKLE_COUNT_RANGE[1] - BUBBLE_SPARKLE_COUNT_RANGE[0]))
   return Array.from({ length: count }, () => ({
     angle: Math.random() * Math.PI * 2,
     distFrac: 0.78 + Math.random() * 0.18, // near the rim, not the center
-    sizeFrac: 0.035 + Math.random() * 0.05,
+    sizeFrac: 0.025 + Math.random() * 0.035, // smaller than before (was 0.035-0.085)
+    streaky: Math.random() < 0.5, // only some sparkles elongate — "in places," not uniformly
+    stretch: BUBBLE_SPARKLE_STRETCH_RANGE[0] + Math.random() * (BUBBLE_SPARKLE_STRETCH_RANGE[1] - BUBBLE_SPARKLE_STRETCH_RANGE[0]),
+    intensity: BUBBLE_SPARKLE_INTENSITY_RANGE[0] + Math.random() * (BUBBLE_SPARKLE_INTENSITY_RANGE[1] - BUBBLE_SPARKLE_INTENSITY_RANGE[0]),
   }))
 }
 
@@ -251,6 +290,26 @@ export function createNightClearSkyScene(canvas) {
   let height = 0
   let lastTime = 0
 
+  // Reused scratch canvas for drawIridescentSheen's isolated compositing —
+  // same reused-canvas-instead-of-per-call-allocation pattern droplet.js's
+  // getScratchCanvas uses, for the same reason (avoid per-frame GC pressure
+  // with up to BUBBLE_MAX_CONCURRENT bubbles drawn every frame).
+  let sheenScratchCanvas = null
+  let sheenScratchCtx = null
+  function getSheenScratch(w, h) {
+    if (!sheenScratchCanvas) {
+      sheenScratchCanvas = document.createElement('canvas')
+      sheenScratchCtx = sheenScratchCanvas.getContext('2d')
+    }
+    if (sheenScratchCanvas.width !== w || sheenScratchCanvas.height !== h) {
+      sheenScratchCanvas.width = w
+      sheenScratchCanvas.height = h
+    } else {
+      sheenScratchCtx.clearRect(0, 0, w, h)
+    }
+    return { canvas: sheenScratchCanvas, ctx: sheenScratchCtx }
+  }
+
   let backgroundImage = null
   let backgroundLoaded = false
   const foregroundEl = createForegroundElement()
@@ -326,36 +385,96 @@ export function createNightClearSkyScene(canvas) {
     }
   }
 
-  // A couple of curved iridescent patches near the rim — NOT a uniform
-  // rainbow ring. Each patch is a short arc-shaped run of 2 overlapping
-  // soft radial blobs, positioned near (not at) the true edge, blending
-  // adjacent tones from BUBBLE_IRIDESCENT_COLORS. `centerAngle` is where the
-  // patch sits (in the bubble's own rotated frame, via colorRotation), and
-  // `spreadAngle` how wide an arc it covers.
-  function drawIridescentPatch(b, centerAngle, spreadAngle, colorOffset) {
-    const blobCount = 2
-    for (let i = 0; i < blobCount; i++) {
-      const t = blobCount === 1 ? 0.5 : i / (blobCount - 1)
-      const angle = b.colorRotation + centerAngle + (t - 0.5) * spreadAngle
-      const bx = b.x + Math.cos(angle) * b.radius * 0.8
-      const by = b.y + Math.sin(angle) * b.radius * 0.8
-      const blobR = b.radius * 0.42
-      const color = BUBBLE_IRIDESCENT_COLORS[(b.paletteStart + colorOffset + i) % BUBBLE_IRIDESCENT_COLORS.length]
-
-      const grad = ctx.createRadialGradient(bx, by, 0, bx, by, blobR)
-      grad.addColorStop(0, color)
-      grad.addColorStop(1, 'rgba(255, 255, 255, 0)')
-      ctx.fillStyle = grad
-      ctx.beginPath()
-      ctx.arc(bx, by, blobR, 0, Math.PI * 2)
-      ctx.fill()
+  // Color stops for the single conic-gradient sweep below (offsets are
+  // fractions of a full turn, 0-1, same as createConicGradient expects).
+  // Two concentrated bands (not an even rainbow ring) separated by fully
+  // transparent gaps — the SAME asymmetric "concentrated in some areas, not
+  // others" spirit the old separate patches had (their arc widths: ~0.55π
+  // and ~0.4π out of 2π ≈ 0.28 and 0.2 of a full turn — these bands are
+  // sized to match), just expressed as one gradient whose stops blend
+  // continuously into each other and into transparency, instead of several
+  // independently-composited blobs with their own hard-ish edges. An
+  // occasional third small band (same `paletteStart % 2 === 0` condition
+  // the old code used for its "occasional smaller third patch") adds a bit
+  // more variety without breaking the two-bands-by-default look.
+  function buildIridescenceStops(b) {
+    const colors = BUBBLE_IRIDESCENT_COLORS
+    const c = (i) => colors[(b.paletteStart + i) % colors.length]
+    const stops = [
+      [0, 'rgba(0, 0, 0, 0)'],
+      [0.05, c(0)],
+      [0.22, c(1)],
+      [0.3, 'rgba(0, 0, 0, 0)'],
+      [0.55, c(2)],
+      [0.68, c(3)],
+      [0.78, 'rgba(0, 0, 0, 0)'],
+    ]
+    if (b.paletteStart % 2 === 0) {
+      stops.push([0.85, c(1)], [0.92, 'rgba(0, 0, 0, 0)'])
     }
+    stops.push([1, 'rgba(0, 0, 0, 0)'])
+    return stops
+  }
+
+  // One continuous conic-gradient sweep around the bubble, heavily blurred
+  // so adjacent stops melt into each other rather than reading as separate
+  // colored shapes — real soap-film iridescence shifts continuously through
+  // hues, it doesn't jump between isolated patches. Masked (destination-in)
+  // to fade in from BUBBLE_IRIDESCENCE_MASK_INNER_FRAC outward so it sits
+  // on the glass surface near the rim, not smeared across the center.
+  //
+  // Built on a separate transparent scratch canvas, THEN blended onto the
+  // real destCtx with a normal source-over draw — same reason droplet.js's
+  // drawWetTrail does this (see its comment): destCtx here is the real,
+  // already-painted scene canvas (refracted fill + dark tint already drawn
+  // this same call, by drawBubble, right before this runs). Applying
+  // destination-in DIRECTLY on destCtx doesn't just mask the conic gradient
+  // we just drew — it erases whatever was ALREADY on the canvas at every
+  // pixel the mask's alpha is low, i.e. it wiped the center's refracted
+  // content down to fully transparent, revealing the page's default white
+  // background behind the canvas. Compositing on an isolated scratch buffer
+  // first (nothing on it but this gradient) makes destination-in safe to
+  // use for the fade, since there's nothing else there to accidentally erase.
+  function drawIridescentSheen(b) {
+    const w = Math.max(1, Math.ceil(b.radius * 2))
+    const h = w
+    const { canvas: scratch, ctx: scratchCtx } = getSheenScratch(w, h)
+    const cx = b.radius
+    const cy = b.radius
+
+    scratchCtx.save()
+    scratchCtx.filter = `blur(${Math.max(1.5, b.radius * BUBBLE_IRIDESCENCE_BLUR_FACTOR)}px)`
+
+    const sweep = scratchCtx.createConicGradient(b.colorRotation, cx, cy)
+    for (const [offset, color] of buildIridescenceStops(b)) sweep.addColorStop(offset, color)
+    scratchCtx.fillStyle = sweep
+    scratchCtx.fillRect(0, 0, w, h)
+
+    const mask = scratchCtx.createRadialGradient(cx, cy, b.radius * BUBBLE_IRIDESCENCE_MASK_INNER_FRAC, cx, cy, b.radius)
+    mask.addColorStop(0, 'rgba(255, 255, 255, 0)')
+    mask.addColorStop(1, 'rgba(255, 255, 255, 1)')
+    scratchCtx.globalCompositeOperation = 'destination-in'
+    scratchCtx.fillStyle = mask
+    scratchCtx.fillRect(0, 0, w, h)
+    scratchCtx.restore()
+
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2)
+    ctx.clip()
+    ctx.drawImage(scratch, b.x - cx, b.y - cy)
+    ctx.restore()
   }
 
   // Soft blurred glints, not sharp fully-opaque dots — a radial gradient
-  // fading to transparent (rather than a flat-fill circle) plus a blur
-  // filter on top of that, so each one reads as a subtle out-of-focus
-  // highlight rather than a graphic sticker.
+  // fading to transparent (rather than a flat-fill circle) plus a heavier
+  // blur filter on top of that, so each one reads as a soft out-of-focus
+  // highlight rather than a graphic sticker. Streaky sparkles are squashed
+  // (via ctx.scale, before drawing a plain circular gradient) into a soft
+  // elongated glint oriented TANGENT to the bubble's curve at that point
+  // (angle + 90°) — like a small crescent of reflected light following the
+  // glass surface, not a dot sitting on top of it. Non-streaky ones stay
+  // round. Per-sparkle `intensity` keeps them from all reading equally bright.
   function drawBubbleSparkles(b) {
     ctx.save()
     for (const s of b.sparkles) {
@@ -363,31 +482,55 @@ export function createNightClearSkyScene(canvas) {
       const sx = b.x + Math.cos(angle) * b.radius * s.distFrac
       const sy = b.y + Math.sin(angle) * b.radius * s.distFrac
       const sr = Math.max(0.5, b.radius * s.sizeFrac)
+      const alpha = BUBBLE_SPARKLE_ALPHA * s.intensity
 
-      ctx.filter = `blur(${Math.max(0.3, sr * BUBBLE_SPARKLE_BLUR_FACTOR)}px)`
-      const gradient = ctx.createRadialGradient(sx, sy, 0, sx, sy, sr)
-      gradient.addColorStop(0, `rgba(255, 255, 255, ${BUBBLE_SPARKLE_ALPHA})`)
+      ctx.save()
+      ctx.translate(sx, sy)
+      if (s.streaky) {
+        ctx.rotate(angle + Math.PI / 2)
+        ctx.scale(1, s.stretch)
+      }
+      ctx.filter = `blur(${Math.max(0.4, sr * BUBBLE_SPARKLE_BLUR_FACTOR)}px)`
+      const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, sr)
+      gradient.addColorStop(0, `rgba(255, 255, 255, ${alpha})`)
       gradient.addColorStop(1, 'rgba(255, 255, 255, 0)')
       ctx.fillStyle = gradient
       ctx.beginPath()
-      ctx.arc(sx, sy, sr, 0, Math.PI * 2)
+      ctx.arc(0, 0, sr, 0, Math.PI * 2)
       ctx.fill()
+      ctx.restore()
     }
     ctx.restore()
   }
 
-  // Real-soap-bubble look: mostly transparent/dark center (background shows
-  // through, dimmed — this scene's own canvas already has background/stars
-  // drawn onto it earlier this same frame, so a low-alpha dark fill is
-  // enough to dim what's already there without needing to sample/magnify it
-  // like the Rainy scene's water droplets do), 2-3 asymmetric curved
-  // iridescent patches near the rim (not a full ring), a thin crisp bright
-  // rim, and a few sparse sparkle specks near the edge.
+  // Real-soap-bubble look: a refracted (magnified/offset) sample of
+  // whatever's actually behind the bubble — this scene's own canvas already
+  // has background/stars drawn onto it earlier this same frame, same trick
+  // the Rainy scene's water droplets use — dimmed toward transparent, one
+  // continuous asymmetric iridescent sheen near the rim (not a full even
+  // ring), a thin crisp bright rim, and a few sparse sparkle specks near
+  // the edge.
   function drawBubble(b) {
     ctx.save()
     ctx.beginPath()
     ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2)
     ctx.clip()
+
+    // Refracted background fill FIRST, so the center reads as a real lensed
+    // view through glass rather than a flat dimmed copy — everything below
+    // (dark tint, edge shade, iridescence, sparkles, rim) layers on top of
+    // it exactly as it did on top of the flat fill before.
+    drawRefractedFill(
+      ctx,
+      canvas,
+      b.x,
+      b.y,
+      b.radius,
+      b.radius,
+      BUBBLE_REFRACTION_SAMPLE_SCALE,
+      BUBBLE_REFRACTION_OFFSET_X,
+      BUBBLE_REFRACTION_OFFSET_Y,
+    )
 
     // Mostly transparent/dark center, slightly denser toward the edge (soap
     // film is thinner/clearer at the center, denser near the rim).
@@ -395,18 +538,14 @@ export function createNightClearSkyScene(canvas) {
     ctx.fillRect(b.x - b.radius, b.y - b.radius, b.radius * 2, b.radius * 2)
     const edgeShade = ctx.createRadialGradient(b.x, b.y, b.radius * 0.4, b.x, b.y, b.radius)
     edgeShade.addColorStop(0, 'rgba(0, 0, 0, 0)')
-    edgeShade.addColorStop(1, 'rgba(0, 0, 0, 0.16)')
+    edgeShade.addColorStop(1, 'rgba(0, 0, 0, 0.08)') // was 0.13 — same black-tint cutback as BUBBLE_CENTER_DARKEN_ALPHA, kept just enough for a hint of edge depth
     ctx.fillStyle = edgeShade
     ctx.fillRect(b.x - b.radius, b.y - b.radius, b.radius * 2, b.radius * 2)
 
-    // 2-3 asymmetric patches — deliberately NOT evenly spaced around the
-    // circle (e.g. one upper, one lower-opposite-side, occasionally a third
-    // small one) so it reads organic rather than a designed rainbow ring.
-    drawIridescentPatch(b, -Math.PI * 0.65, Math.PI * 0.55, 0) // upper band
-    drawIridescentPatch(b, Math.PI * 0.4, Math.PI * 0.4, 2) // lower band, different hues
-    if (b.paletteStart % 2 === 0) {
-      drawIridescentPatch(b, Math.PI * 1.15, Math.PI * 0.22, 1) // occasional smaller third patch
-    }
+    // One continuous, heavily-blurred conic-gradient sweep — asymmetric
+    // bands (not an even rainbow ring), but blended seamlessly instead of
+    // stamped as separate patches. See drawIridescentSheen/buildIridescenceStops.
+    drawIridescentSheen(b)
 
     drawBubbleSparkles(b)
 
@@ -417,7 +556,18 @@ export function createNightClearSkyScene(canvas) {
     // hard vector-looking line; the underlying stroke itself stays thin
     // (BUBBLE_RIM_WIDTH_FACTOR) so the blur reads as softness at the edge
     // rather than a thick glowing band.
+    //
+    // ASYMMETRIC falloff: clipping to the bubble's own true circle (b.radius,
+    // not the stroke's slightly-inset centerline) BEFORE stroking means any
+    // blur that would have bled OUTWARD past that boundary gets cut off
+    // cleanly right there — a crisp silhouette against the background. Blur
+    // spreading INWARD, toward the interior, is inside the clip region and
+    // stays exactly as soft as before, completely unaffected. One clip call;
+    // BUBBLE_RIM_ALPHA/WIDTH_FACTOR/BLUR_FACTOR themselves are untouched.
     ctx.save()
+    ctx.beginPath()
+    ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2)
+    ctx.clip()
     ctx.filter = `blur(${Math.max(0.4, b.radius * BUBBLE_RIM_BLUR_FACTOR)}px)`
     ctx.strokeStyle = `rgba(255, 255, 255, ${BUBBLE_RIM_ALPHA})`
     ctx.lineWidth = Math.max(0.6, b.radius * BUBBLE_RIM_WIDTH_FACTOR)

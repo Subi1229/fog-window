@@ -12,6 +12,12 @@ const SCENE_COUNT = 3
 // of the input-handler wiring below.
 const FOG_DISABLED_SCENE_INDEX = 0
 
+// Matches scenes.js's SCENES array order (Night, Rainy, Snowy) — same
+// pattern app.js uses for NIGHT_SCENE_INDEX. Snowy is the only scene that
+// gets the ICE_CRACK_* decorative accent (see its hook in startBreathing
+// below) — Rainy shares this exact same fog renderer but must never show it.
+const SNOWY_SCENE_INDEX = 2
+
 // The Snowy scene previously had its own branching frost-crack fog renderer
 // (two passes' worth of work) — that approach was abandoned in favor of
 // this much simpler one: Snowy now uses the EXACT SAME cloud-stamp fog as
@@ -58,14 +64,15 @@ const IDLE_BEFORE_EVAPORATE_MS = 400 // grace period after breath stops before f
 // Single shared duration for every scene's fade-back-to-clarity — Rainy and
 // Snowy both go through the exact same startEvaporation()/composeVisible()
 // path (see growFog above), so there's nothing scene-specific to keep in
-// sync here. Raised 18000 -> 30000 (~1.67x) so fog lingers noticeably
-// longer after breath stops. This also stretches the Snowy-only ice-crack
-// accent's fade for free — it's just pixels on the same layer canvas as the
-// cloud stamps, faded by the same layer.displayOpacity timer, not tracked
-// separately. Wipe (mouse-drag/finger-draw) and the spacebar clear are
-// still instant regardless of this value — they were never part of the
-// decay timeline, only breath-stop fade is.
-const EVAPORATION_MS = 30000 // ~25-35s smooth fade back to clarity
+// sync here. Raised 18000 -> 30000 (~1.67x), then 30000 -> 48000 (~1.6x) in
+// a second pass, so fog lingers noticeably longer after breath stops. This
+// also stretches the Snowy-only ice-crack accent's fade for free — it's
+// just pixels on the same layer canvas as the cloud stamps, faded by the
+// same layer.displayOpacity timer, not tracked separately. Wipe (mouse-drag/
+// finger-draw) and the spacebar clear are still instant regardless of this
+// value — they were never part of the decay timeline, only breath-stop
+// fade is.
+const EVAPORATION_MS = 48000 // ~40-56s smooth fade back to clarity
 
 const FOG_COLOR = '235, 238, 240'
 
@@ -467,7 +474,7 @@ export function startBreathing(getOrigin) {
 
     if (firstTick) {
       firstTick = false
-      if (layer) drawIceCrackAccent(layer, origin.x, origin.y)
+      if (layer && activeLayerIndex === SNOWY_SCENE_INDEX) drawIceCrackAccent(layer, origin.x, origin.y)
     }
 
     breathRadius = Math.min(MAX_BREATH_RADIUS, breathRadius + BREATH_RADIUS_GROWTH_PER_TICK)

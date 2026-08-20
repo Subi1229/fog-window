@@ -124,10 +124,14 @@ function drawEdgeShading(ctx, x, y, rx, ry) {
  * Draws a magnified, offset sample of sourceCanvas into a bounding box
  * around (x, y) directly on destCtx, fading out at the box's edge — the
  * uncached path, used wherever the content needs to be fresh every single
- * call (sliding droplets, whose position changes every frame anyway). Uses
- * the shared scratch canvas above rather than allocating a new one per call.
+ * call (sliding droplets, whose position changes every frame anyway; also
+ * Night's rising bubbles, for the same reason). Uses the shared scratch
+ * canvas above rather than allocating a new one per call. Exported so
+ * callers that need just the refracted fill — not the full droplet look
+ * (edge shading, clip shape) this file's other exports bundle in — can
+ * layer their own shading/clip on top instead.
  */
-function drawRefractedFill(destCtx, sourceCanvas, x, y, rx, ry, sampleScale, sampleOffsetX, sampleOffsetY) {
+export function drawRefractedFill(destCtx, sourceCanvas, x, y, rx, ry, sampleScale, sampleOffsetX, sampleOffsetY) {
   const w = Math.max(1, Math.ceil(rx * 2))
   const h = Math.max(1, Math.ceil(ry * 2))
   const { canvas: scratch, ctx: scratchCtxRef } = getScratchCanvas(w, h)
